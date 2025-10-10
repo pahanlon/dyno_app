@@ -5,10 +5,12 @@ import pandas as pd
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
     QGridLayout, QLineEdit, QMessageBox, QFrame, QSizePolicy,
-    QApplication, QFileDialog  # <-- Added QFileDialog
+    QApplication, QFileDialog
 )
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QDoubleValidator
+import os  # <-- Added for path handling
+
 
 # Matplotlib imports for embedding the chart
 from matplotlib.figure import Figure
@@ -45,28 +47,30 @@ class DemoRun(QWidget):
         self.timer.timeout.connect(self.update_plot)
         self.data_storage = pd.DataFrame(columns=['Time (s)', 'Displacement (mm)', 'Force (N)'])
 
-        # Initialize the validator before UI setup
+        # Initialize instance variables
         self.double_validator = QDoubleValidator(self)
-        self.double_validator.setBottom(0.0)  # Assume physical parameters must be positive
+        self.double_validator.setBottom(0.0)
+        self.working_directory = ""  # Stores the selected output path
 
         self.init_ui()
         self.plot_canvas.axes.set_title("Real-Time Data (Force vs. Displacement)")
         self.plot_canvas.draw()
 
     def init_ui(self):
+
         """Sets up the layout for test configuration and plotting."""
         main_layout = QVBoxLayout(self)
 
         # 1. Header and Back Button
         header_layout = QHBoxLayout()
-        title_label = QLabel("Run Shock Dyno Test (Configuration & Real-Time Data)")
+        title_label = QLabel("Demo Mode")
         title_label.setFont(QFont("Helvetica", 16, QFont.Weight.Bold))
         header_layout.addWidget(title_label)
 
         btn_back = QPushButton("Back to Menu")
         btn_back.setObjectName("BackBtn")
         btn_back.clicked.connect(self.switch_callback)
-        btn_back.setFixedSize(120, 30)
+        btn_back.setFixedSize(120, 40)
         header_layout.addWidget(btn_back)
 
         main_layout.addLayout(header_layout)
@@ -85,31 +89,47 @@ class DemoRun(QWidget):
         # Input fields dictionary to easily access values
         self.inputs = {}
 
+        # Working Directory Selection (Row 0) ---
+
+        self.dir_display = QLineEdit("Select Working Directory...")
+        self.dir_display.setReadOnly(True)  # Path should be selected, not manually typed
+        config_layout.addWidget(self.dir_display, 0, 0, 1, 2)
+
+        self.btn_browse_dir = QPushButton("Browse")
+        self.btn_browse_dir.clicked.connect(self.select_working_directory)
+        self.btn_browse_dir.setFont(QFont("Arial", 10))
+        self.btn_browse_dir.setFixedSize(75, 50)
+        config_layout.addWidget(self.btn_browse_dir, 1, 0, 1, 2)
+
         # Configuration Inputs
-        self.add_config_input(config_layout, 0, "Frequency (Hz):", "2.0", "frequency")
-        self.add_config_input(config_layout, 1, "Amplitude (mm):", "25", "amplitude")
-        self.add_config_input(config_layout, 2, "Test Duration (s):", "30", "duration")
-        self.add_config_input(config_layout, 3, "Cycle Count:", "60", "cycles")
+        self.add_config_input(config_layout, 2, "Customer Name:", "NA", "customer_name", is_numeric=False)
+        self.add_config_input(config_layout, 2, "Brand:", "NA", "brand", is_numeric=False)
+        self.add_config_input(config_layout, 3, "Model:", "NA", "model", is_numeric=False)
+        self.add_config_input(config_layout, 4, "Tune Number:", "NA", "cycles", is_numeric=False)
+        self.add_config_input(config_layout, 5, "Stroke Length (mm):", "60", "stroke_length", is_numeric=True)
 
         # Status Label
         self.status_label = QLabel("Status: Ready to Configure")
         self.status_label.setObjectName("StatusLabel")
-        config_layout.addWidget(self.status_label, 4, 0, 1, 2)
+        config_layout.addWidget(self.status_label, 6, 0, 1, 2)
 
-        # Run/Stop Button
+        # Run/Stop Button (Row 7)
         self.btn_run_stop = QPushButton("Start Test")
         self.btn_run_stop.clicked.connect(self.toggle_test)
         self.btn_run_stop.setStyleSheet("background-color: #2196F3; color: white; padding: 10px;")
-        config_layout.addWidget(self.btn_run_stop, 5, 0, 1, 2)
+        # NEW: Set fixed height for the main action button
+        self.btn_run_stop.setFixedHeight(40)
+        self.btn_run_stop.setFont(QFont("Arial", 5))
+        config_layout.addWidget(self.btn_run_stop, 7, 0, 1, 2)
 
         # NEW: Save Button
         self.btn_save = QPushButton("Save Last Test Data")
         self.btn_save.clicked.connect(self.save_data)
         self.btn_save.setEnabled(False)  # Disabled until a test is complete
         self.btn_save.setStyleSheet("background-color: #008CBA; color: white; padding: 10px;")
-        config_layout.addWidget(self.btn_save, 6, 0, 1, 2)
+        config_layout.addWidget(self.btn_save, 8, 0, 1, 2)
 
-        config_layout.setRowStretch(7, 1)  # Adjusted row stretch index
+        config_layout.setRowStretch(9, 1)  # Adjusted row stretch index
         run_layout.addWidget(config_frame)
 
         # --- Plot Canvas (Right) ---
@@ -118,15 +138,39 @@ class DemoRun(QWidget):
 
         main_layout.addLayout(run_layout)
 
-    def add_config_input(self, layout: QGridLayout, row: int, label: str, default_value: str, key: str):
-        """Helper to add a label and QLineEdit pair to the configuration grid."""
+    def add_config_input(self, layout: QGridLayout, row: int, label: str, default_value: str, key: str,
+                         is_numeric=True):
+        """
+        Helper to add a label and QLineEdit pair to the configuration grid.
+        Applies a validator only if is_numeric is True.
+        """
         layout.addWidget(QLabel(label), row, 0)
         line_edit = QLineEdit()
         line_edit.setText(default_value)
-        # Use the validator defined in __init__
-        line_edit.setValidator(self.double_validator)
+
+        # Only set the validator for numeric inputs
+        if is_numeric:
+            line_edit.setValidator(self.double_validator)
+
         self.inputs[key] = line_edit
         layout.addWidget(line_edit, row, 1)
+
+    def select_working_directory(self):
+        """Opens a file dialog to select the working directory."""
+        # Start the dialog in the current working directory if not set
+        start_dir = self.working_directory if self.working_directory else os.getcwd()
+
+        directory = QFileDialog.getExistingDirectory(
+            self,
+            "Select Working Directory for Dyno Data",
+            start_dir,
+            QFileDialog.ShowDirsOnly | QFileDialog.DontResolveSymlinks
+        )
+
+        if directory:
+            self.working_directory = directory
+            self.dir_display.setText(directory)
+            QMessageBox.information(self, "Directory Selected", f"Working directory set to:\n{directory}")
 
     # --- Test Control Logic ---
 
@@ -285,8 +329,7 @@ if __name__ == "__main__":
 
 
     test_tool = DemoRun(switch_callback=mock_switch_callback)
-    test_tool.setWindowTitle("New Test Tool Test")
+    test_tool.setWindowTitle("Demo Test")
     test_tool.show()
-    test_tool.resize(900, 700)
 
     sys.exit(app.exec())
